@@ -1,0 +1,40 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  integration:
+    name: Swift integration tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - name: Checkout sibling package
+        run: git clone --depth 1 --branch main https://github.com/briannadoubt/Trebuchet.git "$GITHUB_WORKSPACE/../Trebuchet"
+      - name: Start isolated test service
+        run: docker compose -f docker-compose.test.yml up -d --wait --wait-timeout 180
+      - name: Verify service readiness
+        run: |
+          docker compose -f docker-compose.test.yml exec -T postgres pg_isready -U test -d test_trebuchet
+      - name: Run tests with Swift 6.2
+        run: >-
+          docker run --rm --network host
+          -v "$(dirname "$GITHUB_WORKSPACE"):/workspace"
+          -w "/workspace/$(basename "$GITHUB_WORKSPACE")"
+          swift:6.2 swift test --no-parallel
+      - name: Clean up test service
+        if: always()
+        run: docker compose -f docker-compose.test.yml down -v
